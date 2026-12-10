@@ -13,7 +13,7 @@ const articlesData = [
 **Author: Rohan Aditya**
 
 ### Key Points Covered
-- Creating custom widgets in ServiceNow  
+- Creating custom widgets in ServiceNow  Provider Notification Configuration
 - Adding quick navigation features  
 - Transforming ordinary links into vibrant, center-aligned cards  
 
@@ -2959,9 +2959,6 @@ Unlike standard notifications, this event isn't triggered by a Change state tran
 
 This keeps the implementation independent of the Change lifecycle while still using ServiceNow's native Provider Notification framework.
 
-<div class="blog-image">
-<img src="images/b14img3.png" alt="Provider Notification Configuration" />
-</div>
 
 ---
 
@@ -2999,7 +2996,7 @@ This allows every Teams notification to contain completely different content whi
 Once the event is processed, Microsoft Teams receives a rich notification containing the message entered by the agent.
 
 <div class="blog-image">
-<img src="images/b14img4.png" alt="Microsoft Teams Notification" />
+<img src="images/b14img3.png" alt="Microsoft Teams Notification" />
 </div>
 
 ---
