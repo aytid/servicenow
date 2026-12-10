@@ -3305,9 +3305,6 @@ ServiceNow provides a built-in option to generate the code required to execute a
 
 Simply copy the generated code, paste it into your Business Rule, populate the inputs, and you're done.
 
-<div class="blog-image">
-<img src="images/b16img1.png" alt="Create Code Snippet" />
-</div>
 
 ---
 
@@ -3357,10 +3354,6 @@ Example:
 })();
 \`\`\`
 
-<div class="blog-image">
-<img src="images/b16img2.png" alt="Generated Code Snippet" />
-</div>
-
 ---
 
 ## Step 2 — Copy the Try/Catch Block
@@ -3394,7 +3387,7 @@ try {
 This keeps your Business Rule clean while reusing the generated FlowAPI code.
 
 <div class="blog-image">
-<img src="images/b16img3.png" alt="Business Rule Code" />
+<img src="images/b16img1.png" alt="Business Rule Code" />
 </div>
 
 ---
@@ -3473,9 +3466,6 @@ Simply search for:
 
 to locate the backend name used by FlowAPI.
 
-<div class="blog-image">
-<img src="images/b16img4.png" alt="Flow Internal Name" />
-</div>
 
 ---
 
