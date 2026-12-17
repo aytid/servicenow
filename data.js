@@ -4312,10 +4312,10 @@ Remember the basic direction:
     },
     {
         id: "1020",
-        title: "Dynamic Trend By and Date Range Filter in UI Builder (Reports and Indicators)",
+        title: "Dynamic Trend By, Date Range Filter and Single Score in UI Builder",
         category: "Tutorial",
-        excerpt: "Add a Day/Week/Month/Year dropdown and a Created date range filter to a ServiceNow technical dashboard, for both Platform Analytics reports (Trend by) and Performance Analytics indicators (Time aggregation).",
-        tags: ["UI Builder","Data Visualization","Trend By","Filter","Advanced Dashboards","Performance Analytics"],
+        excerpt: "Add a Day/Week/Month/Year dropdown and a Created date range filter to a ServiceNow technical dashboard, for Platform Analytics reports (Trend by) and Performance Analytics indicators (Time aggregation), plus a Single Score for the filtered range.",
+        tags: ["UI Builder","Data Visualization","Trend By","Filter","Advanced Dashboards","Performance Analytics","Single Score"],
         date: "2026-12-17",
         views: 0,
         created: "2026-12-17T11:00:00Z",
@@ -4330,6 +4330,7 @@ Remember the basic direction:
 - Adding a **Created** date range filter to a technical dashboard
 - Wiring the filter with the \`mergePARFilters\` client script include
 - Doing the same for a **Performance Analytics indicator** by binding its **Time aggregation**
+- Adding a **Single Score** that totals the Cases in the filtered date range
 
 A time-series chart in UI Builder has a fixed **Trend by**, for example "Month by Created". Users often want to switch between daily, weekly, monthly and yearly views, and narrow the chart to a date range, without opening the editor.
 
@@ -4337,6 +4338,7 @@ This article covers two kinds of chart:
 
 - **Part 1:** Platform Analytics reports, where the Data Visualization uses a **Table** data source
 - **Part 2:** Performance Analytics indicators, where it uses an **Indicator** data source
+- **Part 3:** a Single Score that shows how many Cases were created in the chosen date range
 
 Both parts share the same two controls above the chart:
 
@@ -4631,7 +4633,64 @@ Viewers can also change the time aggregation themselves in **KPI Details** if yo
 
 ---
 
-That's it. One client state parameter drives the **Trend by** of report charts and the **Time aggregation** of indicator charts, and the documented \`mergePARFilters\` handler adds a date range filter for both.
+## Part 3: Single Score for the Filtered Date Range
+
+Goal: a Single Score that shows how many Cases were created in the range chosen in the **Created** filter, for example 1 November to 31 December.
+
+**Use a Table source, not the indicator.** An indicator Single Score always shows the **latest period** (for example this month). The date filter limits the periods but does not add them up, so it kept showing 1 for December. A **Case, COUNT** Single Score counts the records the filter lets through, which is the total for the range.
+
+---
+
+### 1. Create the Visualization in the Library
+
+Open **Platform Analytics > Libraries > Data visualizations** and click **Create data visualization**. Give it a name and keep the type as **Single score**.
+
+<div class="blog-image">
+  <img src="images/b20img17.png" alt="Data visualizations library" />
+</div>
+
+---
+
+### 2. Configure It
+
+- **Data source:** Case, with the custom condition **Task type is Case** (otherwise Case subtypes such as Projects are counted too)
+- **Metric:** COUNT
+- **Header and border:** Chart title "New cases (filtered range)"
+- **Display settings:** Score alignment Center, Score size XL
+
+Save.
+
+<div class="blog-image">
+  <img src="images/b20img18.png" alt="Single score configured in the designer" />
+</div>
+
+---
+
+### 3. Add It to the Dashboard
+
+In UI Builder, add a **Saved data visualization** component below the charts and select the visualization in its **Visualization** field. Save the page.
+
+There is no Filter configurations setting on this component, but it follows the page's Created filter automatically.
+
+<div class="blog-image">
+  <img src="images/b20img19.png" alt="Saved data visualization on the page" />
+</div>
+
+---
+
+### 4. Result
+
+With **2026-11-01 to 2026-12-31** applied, the Single Score shows **5**: the 4 November and 1 December Cases in the Case chart. With no filter it shows the full total.
+
+<div class="blog-image">
+  <img src="images/b20img20.png" alt="Single Score showing 5 for November to December" />
+</div>
+
+**Why not the Single score component directly?** On this instance it is not offered in UI Builder's Add content panel. It can be added by editing the page definition, but that is an undocumented workaround, so the Saved data visualization is the safer route.
+
+---
+
+That's it. One client state parameter drives the **Trend by** of report charts and the **Time aggregation** of indicator charts, the documented \`mergePARFilters\` handler adds a date range filter for all of them, and a Saved data visualization gives a Single Score for the filtered range.
 
 © 2026 Rohan Aditya
 `
