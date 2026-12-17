@@ -4330,7 +4330,7 @@ Remember the basic direction:
 - Adding a **Created** date range filter to a technical dashboard
 - Wiring the filter with the \`mergePARFilters\` client script include
 - Doing the same for a **Performance Analytics indicator** by binding its **Time aggregation**
-- Adding a **Single Score** that totals the Cases in the filtered date range
+- Adding a **Single Score** that totals the Cases in the filtered date range, from an **indicator** (Sum of selected period) or a **table**
 
 A time-series chart in UI Builder has a fixed **Trend by**, for example "Month by Created". Users often want to switch between daily, weekly, monthly and yearly views, and narrow the chart to a date range, without opening the editor.
 
@@ -4637,11 +4637,47 @@ Viewers can also change the time aggregation themselves in **KPI Details** if yo
 
 Goal: a Single Score that shows how many Cases were created in the range chosen in the **Created** filter, for example 1 November to 31 December.
 
-**Use a Table source, not the indicator.** An indicator Single Score always shows the **latest period** (for example this month). The date filter limits the periods but does not add them up, so it kept showing 1 for December. A **Case, COUNT** Single Score counts the records the filter lets through, which is the total for the range.
+There are two supported ways to build it, both placed on the page with a **Saved data visualization** component:
+
+- **Option A: Indicator Single Score** with **Show data for selected period as Sum**
+- **Option B: Table Single Score** (Case, COUNT)
+
+By default an indicator Single Score shows only the **latest period's score** (for example December's 1), even with a range applied. Setting it to **Sum** makes it add up the daily scores in the range.
 
 ---
 
-### 1. Create the Visualization in the Library
+### Option A: Indicator Single Score
+
+**1. Count only standard Cases.** On the indicator's **Additional conditions** tab add **Task type is Case**, then re-run its historic data collection job. Put the condition on the indicator, not on the shared **Cases.New** source, which base system indicators also use. Without it, Case subtypes such as Projects are counted (6 instead of 5 here).
+
+**2. Create the visualization.** In **Platform Analytics > Libraries > Data visualizations**, create a **Single score** with the indicator as data source, then:
+
+- **Time aggregation:** Daily
+- **Date range:** turn on **Apply date range** (lets the dashboard filter apply)
+- **Show data for selected period as:** **Sum** (options: Latest score, Sum, Avg)
+- **Chart title:** "New cases - indicator (filtered range)"
+
+<div class="blog-image">
+  <img src="images/b20img21.png" alt="Indicator Single Score with Apply date range and Sum" />
+</div>
+
+**3. Add it to the dashboard** with a **Saved data visualization** component and save.
+
+With **2026-11-01 to 2026-12-31** applied it shows **5**, labelled "Sum for Nov 1 - Dec 17", plus the change against the previous period and a trend line. The range stops at the last collected score (today), and with no filter it uses its own default range (3 months).
+
+<div class="blog-image">
+  <img src="images/b20img22.png" alt="Indicator Single Score showing 5 for November to December" />
+</div>
+
+---
+
+### Option B: Table Single Score
+
+A **Case, COUNT** Single Score counts the records the date filter lets through, which is the total for the range. Steps 1 to 4 below.
+
+---
+
+### B1. Create the Visualization in the Library
 
 Open **Platform Analytics > Libraries > Data visualizations** and click **Create data visualization**. Give it a name and keep the type as **Single score**.
 
@@ -4651,7 +4687,7 @@ Open **Platform Analytics > Libraries > Data visualizations** and click **Create
 
 ---
 
-### 2. Configure It
+### B2. Configure It
 
 - **Data source:** Case, with the custom condition **Task type is Case** (otherwise Case subtypes such as Projects are counted too)
 - **Metric:** COUNT
@@ -4666,7 +4702,7 @@ Save.
 
 ---
 
-### 3. Add It to the Dashboard
+### B3. Add It to the Dashboard
 
 In UI Builder, add a **Saved data visualization** component below the charts and select the visualization in its **Visualization** field. Save the page.
 
@@ -4678,9 +4714,9 @@ There is no Filter configurations setting on this component, but it follows the 
 
 ---
 
-### 4. Result
+### B4. Result
 
-With **2026-11-01 to 2026-12-31** applied, the Single Score shows **5**: the 4 November and 1 December Cases in the Case chart. With no filter it shows the full total.
+With **2026-11-01 to 2026-12-31** applied, the table Single Score shows **5**: the 4 November and 1 December Cases in the Case chart. With no filter it shows the full total.
 
 <div class="blog-image">
   <img src="images/b20img20.png" alt="Single Score showing 5 for November to December" />
@@ -4690,7 +4726,7 @@ With **2026-11-01 to 2026-12-31** applied, the Single Score shows **5**: the 4 N
 
 ---
 
-That's it. One client state parameter drives the **Trend by** of report charts and the **Time aggregation** of indicator charts, the documented \`mergePARFilters\` handler adds a date range filter for all of them, and a Saved data visualization gives a Single Score for the filtered range.
+That's it. One client state parameter drives the **Trend by** of report charts and the **Time aggregation** of indicator charts, the documented \`mergePARFilters\` handler adds a date range filter for all of them, and a Saved data visualization gives a Single Score for the filtered range, from either the indicator (Sum) or the table.
 
 © 2026 Rohan Aditya
 `
