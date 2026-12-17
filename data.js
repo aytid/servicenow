@@ -4309,6 +4309,204 @@ Remember the basic direction:
 
 © 2026 Rohan Aditya
 `
+    },
+    {
+        id: "1020",
+        title: "Dynamic Trend By and Date Range Filter in UI Builder",
+        category: "Tutorial",
+        excerpt: "Add a Day/Week/Month/Year dropdown that changes a Data Visualization's Trend by, plus a Created date range filter, on a ServiceNow technical dashboard in UI Builder.",
+        tags: ["UI Builder","Data Visualization","Trend By","Filter","Advanced Dashboards"],
+        date: "2026-12-17",
+        views: 0,
+        created: "2026-12-17T11:00:00Z",
+        content: `
+
+**Author: Rohan Aditya**
+
+### Key Points Covered
+
+- Changing a Data Visualization's **Trend by** from a dropdown (Day, Week, Month, Year)
+- Binding the Trend by property to a script that reads a client state parameter
+- Adding a **Created** date range filter to a technical dashboard
+- Wiring the filter with the \`mergePARFilters\` client script include
+
+A time-series chart in UI Builder has a fixed **Trend by**, for example "Month by Created". Users often want to switch between daily, weekly, monthly and yearly views, and narrow the chart to a date range, without opening the editor.
+
+In this article we add two controls above the chart:
+
+- A **Trend by** dropdown with Day, Week, Month and Year
+- A **Created** date range filter with a calendar and preset ranges
+
+<div class="blog-image">
+  <img src="images/b20img1.png" alt="Date range filter and Trend by dropdown above the chart" />
+</div>
+
+---
+
+## How It Works
+
+- The dropdown writes the chosen period to a client state parameter called \`trendFrequency\`.
+- The chart's **Trend by** property is bound to a script that reads \`trendFrequency\` and returns the matching interval.
+- The date filter fires **Filter applied**. A client script merges the filter into a client state parameter called \`parFilters\`.
+- The chart's **Filter configurations** is bound to \`@state.parFilters\`, so it re-queries when the filter changes.
+
+---
+
+## Steps to Configure
+
+### 1. Create the Client State Parameters
+
+In **Data and scripts > Client state parameters**, add:
+
+- \`trendFrequency\`: String, initial value \`month\`
+- \`parFilters\`: JSON, initial value \`[]\`
+- \`encodedQueries\`: JSON, initial value \`{}\`
+
+If \`parFilters\` is missing, the filter has nowhere to publish its value and the chart never changes.
+
+<div class="blog-image">
+  <img src="images/b20img2.png" alt="Client state parameters" />
+</div>
+
+---
+
+### 2. Add the Dropdown
+
+Add a **Dropdown** component above the chart. Set **Label** to "Trend by" and **List items** to:
+
+\`\`\`json
+[{"id":"day","label":"Day"},
+ {"id":"week","label":"Week"},
+ {"id":"month","label":"Month"},
+ {"id":"year","label":"Year"}]
+\`\`\`
+
+Keep **Selection** as Single and set **Selected items** to \`["month"]\` so Month is the default. On the Styles tab, set **Width** to 160 px to keep it compact.
+
+<div class="blog-image">
+  <img src="images/b20img3.png" alt="Dropdown list items and default selection" />
+</div>
+
+---
+
+### 3. Map the Dropdown Event
+
+On the Dropdown's **Events** tab, add an event mapping:
+
+- Event: **Selected items changed**
+- Handler: **Set client state parameter**
+- Client State Parameter Name: \`trendFrequency\`
+- Value: the event payload pill \`value\`
+
+The payload is an array such as \`["week"]\`. The Trend by script handles that in the next step.
+
+<div class="blog-image">
+  <img src="images/b20img4.png" alt="Selected items changed sets trendFrequency" />
+</div>
+
+---
+
+### 4. Bind the Chart's Trend By to a Script
+
+Select the Data Visualization, hover over **Trend by**, click the bind icon and switch to script mode. Use:
+
+\`\`\`javascript
+function evaluateProperty({api, helpers}) {
+  // Dropdown "Selected items changed" passes an array, e.g. ["week"]
+  let freq = api.state.trendFrequency;
+  if (Array.isArray(freq)) freq = freq[0];
+  // Dropdown ids map to trend intervals ('date' = daily)
+  const intervals = { day: 'date', week: 'week', month: 'month', year: 'year' };
+  freq = intervals[freq] || 'month';
+  return {
+    trendByCalendar: 'standard',
+    trendByFields: [{
+      field: 'sys_created_on',
+      metric: '<your metric id>'
+    }],
+    trendByFrequency: freq,
+    trendByMinuteInterval: null
+  };
+}
+\`\`\`
+
+**Daily is "date", not "day".** The valid intervals match the report interval choices: hour, date, week, month, quarter, year. Sending "day" makes the chart show "Unable to display content". "dayofweek" groups by weekday (Mon to Sun), which is a different result.
+
+**Metric id:** before you bind the property, the static Trend by value holds \`trendByFields[0].metric\`. Copy that id into the script. Update the script if you change the metric later.
+
+<div class="blog-image">
+  <img src="images/b20img5.png" alt="Trend by script" />
+</div>
+
+---
+
+### 5. Add the Date Filter
+
+Add a **Filter** component above the dropdown:
+
+- Filter type: **Date**
+- Filter label: "Created"
+- Data to filter: **Tables > Case > Created**
+- Date filter view: **Calendar with relative ranges**
+
+<div class="blog-image">
+  <img src="images/b20img6.png" alt="Filter configured for Case Created" />
+</div>
+
+---
+
+### 6. Create the Apply PAR Filters Client Script
+
+On a technical dashboard the filter needs a client script to reach the chart. In **Data and scripts > Client scripts**, create "Apply PAR Filters":
+
+\`\`\`javascript
+function handler({api, event, helpers, imports}) {
+    const mergePARFiltersV2 = imports['global.mergePARFilters']().v2;
+    const { appliedFilters } = event.payload;
+    api.setState('parFilters', ({ currentValue, api }) => {
+        const { parFilters, encodedQueries } = mergePARFiltersV2(currentValue, appliedFilters);
+        api.setState('encodedQueries', encodedQueries);
+        return parFilters;
+    });
+}
+\`\`\`
+
+Click **Apply**, then reopen the script and add \`mergePARFilters\` under **Client script includes**.
+
+**Tip:** apply the code before switching to the includes tab. Switching tabs first can discard what you typed and save an empty handler. The filter then does nothing and shows no error.
+
+<div class="blog-image">
+  <img src="images/b20img7.png" alt="Apply PAR Filters client script" />
+</div>
+
+---
+
+### 7. Attach the Script to the Filter
+
+On the Filter's **Events** tab, under **Filter applied**, add the handler **Apply PAR Filters**. Check that the chart's **Data update > Follow filters** is on, then save the page.
+
+<div class="blog-image">
+  <img src="images/b20img8.png" alt="Filter applied runs Apply PAR Filters" />
+</div>
+
+---
+
+## Result
+
+Open the saved page with **Preview > Open URL path**. Switching between Day, Week, Month and Year changes the x-axis, and choosing a range in the Created filter narrows the chart. Both work together.
+
+<div class="blog-image">
+  <img src="images/b20img9.png" alt="Chart trended by Day" />
+</div>
+
+Preview does not always draw the chart while there are unsaved changes, so save before testing.
+
+---
+
+That's it. A client state parameter, a small Trend by script and the documented \`mergePARFilters\` handler give your dashboard a period switcher and a date range filter.
+
+© 2026 Rohan Aditya
+`
     }
 ];
 
