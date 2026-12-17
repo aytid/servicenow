@@ -4312,10 +4312,10 @@ Remember the basic direction:
     },
     {
         id: "1020",
-        title: "Dynamic Trend By and Date Range Filter in UI Builder",
+        title: "Dynamic Trend By and Date Range Filter in UI Builder (Reports and Indicators)",
         category: "Tutorial",
-        excerpt: "Add a Day/Week/Month/Year dropdown that changes a Data Visualization's Trend by, plus a Created date range filter, on a ServiceNow technical dashboard in UI Builder.",
-        tags: ["UI Builder","Data Visualization","Trend By","Filter","Advanced Dashboards"],
+        excerpt: "Add a Day/Week/Month/Year dropdown and a Created date range filter to a ServiceNow technical dashboard, for both Platform Analytics reports (Trend by) and Performance Analytics indicators (Time aggregation).",
+        tags: ["UI Builder","Data Visualization","Trend By","Filter","Advanced Dashboards","Performance Analytics"],
         date: "2026-12-17",
         views: 0,
         created: "2026-12-17T11:00:00Z",
@@ -4329,10 +4329,16 @@ Remember the basic direction:
 - Binding the Trend by property to a script that reads a client state parameter
 - Adding a **Created** date range filter to a technical dashboard
 - Wiring the filter with the \`mergePARFilters\` client script include
+- Doing the same for a **Performance Analytics indicator** by binding its **Time aggregation**
 
 A time-series chart in UI Builder has a fixed **Trend by**, for example "Month by Created". Users often want to switch between daily, weekly, monthly and yearly views, and narrow the chart to a date range, without opening the editor.
 
-In this article we add two controls above the chart:
+This article covers two kinds of chart:
+
+- **Part 1:** Platform Analytics reports, where the Data Visualization uses a **Table** data source
+- **Part 2:** Performance Analytics indicators, where it uses an **Indicator** data source
+
+Both parts share the same two controls above the chart:
 
 - A **Trend by** dropdown with Day, Week, Month and Year
 - A **Created** date range filter with a calendar and preset ranges
@@ -4342,6 +4348,8 @@ In this article we add two controls above the chart:
 </div>
 
 ---
+
+## Part 1: Platform Analytics Reports (Table Data Source)
 
 ## How It Works
 
@@ -4491,7 +4499,7 @@ On the Filter's **Events** tab, under **Filter applied**, add the handler **Appl
 
 ---
 
-## Result
+## Result (Reports)
 
 Open the saved page with **Preview > Open URL path**. Switching between Day, Week, Month and Year changes the x-axis, and choosing a range in the Created filter narrows the chart. Both work together.
 
@@ -4503,7 +4511,127 @@ Preview does not always draw the chart while there are unsaved changes, so save 
 
 ---
 
-That's it. A client state parameter, a small Trend by script and the documented \`mergePARFilters\` handler give your dashboard a period switcher and a date range filter.
+---
+
+## Part 2: Performance Analytics Indicators
+
+An indicator chart has no **Trend by**. The period is set by the **Time aggregation** on the chart's **Metric**, for example "By week SUM +". The same dropdown can drive it: bind the Metric to a script that reads \`trendFrequency\`.
+
+What is different from reports:
+
+- **Daily** uses the indicator's own daily scores. Week, Month and Year use time series aggregations.
+- You can only aggregate to the **same or a coarser** period than the indicator collects. A daily indicator gives the most options.
+- The chart shows **collected scores**, so the indicator needs a data collection job.
+
+---
+
+### 1. Create the Indicator
+
+Create an **Automated Indicator** on a daily indicator source. Here we use the base system source **Cases.New** with Aggregate **Count**.
+
+<div class="blog-image">
+  <img src="images/b20img10.png" alt="Automated indicator on the Cases.New source" />
+</div>
+
+---
+
+### 2. Collect Historical Scores
+
+Create a data collection job with **Run** On Demand, **Operator** Relative, from **365 days ago** to **0 days ago**. Add the indicator in the **Indicators** related list and click **Execute Now**. A year of daily scores took about three minutes on a development instance.
+
+<div class="blog-image">
+  <img src="images/b20img11.png" alt="Historic data collection job" />
+</div>
+
+---
+
+### 3. Add the Indicator Chart
+
+Duplicate the existing chart and change the copy's data source to the indicator (**data source menu > Edit**). Indicator charts show **Metric** and **Date range** instead of Trend by.
+
+<div class="blog-image">
+  <img src="images/b20img12.png" alt="Indicator data source and Metric" />
+</div>
+
+---
+
+### 4. Find the Time Aggregation Values
+
+Set each **Time aggregation** once by hand, save, and check how UI Builder stores it in the chart's \`metrics\` property. The values found were:
+
+| Dropdown | Time aggregation | frequency | frequencyInterval |
+|---|---|---|---|
+| day | Daily | 10 | (none) |
+| week | By week SUM + | 20 | WEEK_PLUS |
+| month | By month SUM + | 40 | MONTH_PLUS |
+| year | By year SUM + | 80 | YEAR_PLUS |
+
+The **+** variants include the current partial period. Use **AVG** instead of SUM for percentage indicators.
+
+<div class="blog-image">
+  <img src="images/b20img13.png" alt="Time aggregation options" />
+</div>
+
+---
+
+### 5. Bind the Metric to a Script
+
+Hover over the metric card, click the bind icon and switch to script mode:
+
+\`\`\`javascript
+function evaluateProperty({api, helpers}) {
+  let freq = api.state.trendFrequency;
+  if (Array.isArray(freq)) freq = freq[0];
+  // Time series aggregations (pa_aggregates sys_ids)
+  const options = {
+    day:   { aggregateIndicator: '', frequency: 10 },
+    week:  { aggregateIndicator: '76ae2900eb31020065deac6aa206fe30', frequency: 20, frequencyInterval: 'WEEK_PLUS' },
+    month: { aggregateIndicator: '1d7a2073eb21020065deac6aa206fe5c', frequency: 40, frequencyInterval: 'MONTH_PLUS' },
+    year:  { aggregateIndicator: '6e4fad00eb31020065deac6aa206fe4e', frequency: 80, frequencyInterval: 'YEAR_PLUS' }
+  };
+  const t = options[freq] || options.month;
+  return [Object.assign({
+    id: '<metric id>',
+    dataSource: '<data source id>',
+    axisId: 'primary',
+    numberFormat: { customFormat: false }
+  }, t)];
+}
+\`\`\`
+
+Copy \`<metric id>\` and \`<data source id>\` from the chart's \`metrics\` property. The aggregation sys_ids are base system records, but check them on your instance.
+
+**Tip:** click in the editor and type and delete a character before **Apply**, so UI Builder registers the change.
+
+<div class="blog-image">
+  <img src="images/b20img14.png" alt="Metric bound to a script" />
+</div>
+
+---
+
+### 6. Date Filter
+
+The duplicated chart keeps **Filter configurations** bound to \`@state.parFilters\` and **Follow filters** on, so the Created filter works straight away. The filter's default **KPI'S** entry applies the range to indicators.
+
+---
+
+## Result (Indicators)
+
+Switching the dropdown changes both charts together, and the weekly and monthly indicator totals match the report chart. The date filter narrows both.
+
+<div class="blog-image">
+  <img src="images/b20img15.png" alt="Week view for the report chart and the indicator chart" />
+</div>
+
+<div class="blog-image">
+  <img src="images/b20img16.png" alt="Last 3 months applied to both charts" />
+</div>
+
+Viewers can also change the time aggregation themselves in **KPI Details** if you do not need a dashboard control.
+
+---
+
+That's it. One client state parameter drives the **Trend by** of report charts and the **Time aggregation** of indicator charts, and the documented \`mergePARFilters\` handler adds a date range filter for both.
 
 © 2026 Rohan Aditya
 `
