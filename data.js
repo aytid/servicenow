@@ -4730,6 +4730,649 @@ That's it. One client state parameter drives the **Trend by** of report charts a
 
 © 2026 Rohan Aditya
 `
+    },
+    {
+        id: "1021",
+        title: "One-Way Incident Sync Between Two ServiceNow Instances",
+        category: "Tutorial",
+        excerpt: "Send Incidents from one ServiceNow instance to another with OAuth 2.0, a Scripted REST API and event-driven Script Includes, with automatic retries, no duplicates and no reverse traffic.",
+        tags: ["Integration","REST API","OAuth","Incident","Script Include","Business Rule","eBonding"],
+        date: "2026-12-24",
+        views: 0,
+        created: "2026-12-24T11:00:00Z",
+        content: `
+
+**Author: Rohan Aditya**
+
+### Key Points Covered
+
+- Sending Incidents from one ServiceNow instance to another, in one direction only
+- Securing the call with **OAuth 2.0 client credentials** and a dedicated integration user
+- Receiving Incidents through a **Scripted REST API** that creates or updates without duplicates
+- Sending in the background with a **Business Rule**, an **event** and a **Script Action**
+- Retrying temporary failures automatically
+- Testing that data flows A to B, and that nothing flows back
+
+A one-way feed is simpler and safer than a two-way sync. Only one instance can change the shared fields, so there are no loops and no conflicting edits.
+
+In this article, **Instance A** is the source and **Instance B** is the target. Creates and updates on A appear on B. Edits made directly on B stay on B, and A's next update overwrites them if they touch a synced field.
+
+<div class="blog-image">
+  <img src="images/b21img1.png" alt="One-way flow: Instance A posts Incidents to Instance B, with no reverse traffic" />
+</div>
+
+> **Placeholders:** \`instance-a\` and \`instance-b\` stand for your own instance names, the part before \`.service-now.com\`. Replace them everywhere, including in the scripts. \`<namespace>\` is the API namespace that Instance B generates in Step 5.
+
+---
+
+## How It Works
+
+1. An Incident is created on A, or one of its synced fields changes.
+2. A Business Rule queues the event \`incident.ebond.sync\`, so the user's save is never held up.
+3. A Script Action processes the event and calls the sender Script Include.
+4. The sender gets an OAuth token from B and posts the Incident as JSON.
+5. The receiver on B validates the payload, then creates or updates the matching Incident.
+6. On the first successful send, A stores the \`sys_id\` of B's record, so later updates reach the same Incident.
+
+**Fields synced:** \`short_description\`, \`description\`, \`impact\` and \`urgency\`.
+
+### What Goes Where
+
+Putting a component on the wrong side is the most common one-way mistake.
+
+| Instance A (source) | Instance B (target) |
+| --- | --- |
+| Outbound OAuth provider | Integration user \`svc_instance_a\` |
+| REST Message \`Incident Sync to B\` | Inbound OAuth app and auth scope \`incident_sync_b\` |
+| Script Include \`IncidentIntegrationSender\` | Script Include \`IncidentIntegrationReceiver\` |
+| Event, Business Rule and Script Action | Scripted REST API with the \`Receive Incident\` resource |
+| Two correlation fields on Incident | Two correlation fields on Incident |
+| Property \`ebond.incident.peer_instance\` | Property \`ebond.incident.peer_instance\` |
+
+B needs no REST Message, sender, event, Business Rule or Script Action. A needs no inbound OAuth app, Scripted REST API or receiver.
+
+Want B to A instead? Swap every A and B in this guide, including users, scopes and URLs.
+
+---
+
+## Part 1: Set Up Instance B (Target)
+
+### 1. Create the Integration User
+
+Go to **All > User Administration > Users > New**.
+
+| Field | Value |
+| --- | --- |
+| User ID | \`svc_instance_a\` |
+| First / last name | ServiceNow / Integration A |
+| Identity type | Machine |
+| Web service access only | true |
+| Active | true |
+| Roles | \`itil\` |
+
+Every Incident that A creates or updates on B is written by this user, which keeps the audit trail clear. Do not use a real person's account, and do not grant \`admin\` to make the integration work.
+
+---
+
+### 2. Create the Inbound OAuth App
+
+Go to **All > System OAuth > Application Registry > New > New Inbound Integration Experience > OAuth - Client credentials grant**.
+
+| Field | Value |
+| --- | --- |
+| Name | Instance A Integration |
+| Grant type | Client credentials |
+| OAuth application user | \`svc_instance_a\` |
+| Auth scope | \`incident_sync_b\` (securely scoped) |
+
+Also check that the system property \`glide.oauth.inbound.client.credential.grant_type.enabled\` is \`true\`.
+
+1. Create the app with these values and save.
+2. Copy the client ID and secret into your approved credential store. The secret is shown only once.
+3. Pass them to Instance A's admin through that store, never by email or chat.
+
+If the secret is lost, regenerate it and update the provider on A.
+
+---
+
+### 3. Add the Correlation Fields (Both Instances)
+
+Go to **All > System Definition > Tables > Incident > Columns > New** and create these two fields **on both A and B**:
+
+- \`u_source_instance\`: String (100)
+- \`u_source_sys_id\`: String (100)
+
+B uses them to find the existing copy when an update arrives. A uses them to remember B's record after the first send. Keep the names identical, because the scripts use them literally.
+
+<div class="blog-image">
+  <img src="images/b21img2.png" alt="The two correlation fields on the Incident table" />
+</div>
+
+The scripts also fill two out-of-the-box fields: \`correlation_id\`, set to \`instance-a:<A sys_id>\`, and \`correlation_display\`, set to \`eBond\` plus the other instance's name.
+
+**Tip:** add both new fields to the Incident form on B, so support staff can see the link.
+
+---
+
+### 4. Set the Peer Instance Property (Both Instances)
+
+Go to **All > System Properties > All Properties > New** and create \`ebond.incident.peer_instance\`, type **string**:
+
+| Instance | Value | Used by |
+| --- | --- | --- |
+| B | \`instance-a\` | The receiver, which rejects any other source with HTTP 403 |
+| A | \`instance-b\` | The sender, to identify its target |
+
+---
+
+### 5. Create the Scripted REST API
+
+Go to **All > System Web Services > Scripted Web Services > Scripted REST APIs > New**.
+
+| Field | Value |
+| --- | --- |
+| API name | Incident Integration API |
+| API ID | \`incident_integration_api\` |
+| Resource name | Receive Incident |
+| HTTP method | POST |
+| Relative path | \`/incidents\` |
+| Requires authentication | true |
+| Requires ACL authorization | true |
+
+A custom endpoint lets B validate the payload and match it to an existing record before writing, rather than exposing the table directly.
+
+Script for the **Receive Incident** resource:
+
+\`\`\`javascript
+(function process(/*RESTAPIRequest*/ request, /*RESTAPIResponse*/ response) {
+    var result;
+    try {
+        var body = request.body ? request.body.data : null;
+        result = new IncidentIntegrationReceiver().process(body);
+    } catch (e) {
+        gs.error('[eBond] Receive Incident failed: ' + e);
+        result = { status: 500, body: { error: 'Internal error' } };
+    }
+    response.setStatus(result.status);
+    response.setContentType('application/json');
+    response.setBody(result.body);
+})(request, response);
+\`\`\`
+
+The full path looks like this:
+
+\`\`\`text
+/api/<namespace>/incident_integration_api/incidents
+\`\`\`
+
+Copy the generated path exactly. The namespace differs on every instance, so do not guess it.
+
+---
+
+### 6. Allow the API in the Auth Scope
+
+A securely scoped token can only call the APIs listed against its auth scope. Without this entry, A's POST is rejected even with a valid token.
+
+Open the auth scope \`incident_sync_b\`, then go to **REST API Auth Scopes > New**:
+
+| Field | Value |
+| --- | --- |
+| Name | incident_sync_b - Incident Integration API |
+| REST API | Incident Integration API |
+| Apply to all methods, versions and resources | true |
+
+<div class="blog-image">
+  <img src="images/b21img3.png" alt="REST API Auth Scope record linking the custom API to incident_sync_b" />
+</div>
+
+If the scope also lists the Table API and you do not need it, remove that entry.
+
+---
+
+### 7. Create the Receiver Script Include
+
+Go to **All > System Definition > Script Includes > New**.
+
+- **Name:** \`IncidentIntegrationReceiver\`
+- **Accessible from:** This application scope only
+- **Active:** true
+
+It checks the sender, looks for an existing copy, and writes only the allowed fields. It searches by \`target_sys_id\` first, then by the two correlation fields, and inserts a new Incident only if neither finds a match.
+
+\`\`\`javascript
+var IncidentIntegrationReceiver = Class.create();
+IncidentIntegrationReceiver.prototype = {
+    initialize: function() {
+        // The only instance allowed to send to this one (Instance A for B).
+        this.PEER_INSTANCE = gs.getProperty('ebond.incident.peer_instance', 'instance-a');
+        // Allowlisted fields from the JSON contract (schema_version 1).
+        this.ALLOWED_FIELDS = ['short_description', 'description', 'impact', 'urgency'];
+        this.CHOICE_FIELDS = ['impact', 'urgency'];
+        this.SYS_ID_RE = /^[0-9a-f]{32}$/;
+    },
+
+    /**
+     * Upsert a local Incident from the peer payload.
+     * Returns {status: <http code>, body: <object>}.
+     */
+    process: function(body) {
+        if (!body)
+            return this._error(400, 'Empty request body');
+        if (String(body.schema_version) !== '1')
+            return this._error(400, 'Unsupported schema_version');
+
+        var src = String(body.source_instance || '');
+        var srcId = String(body.source_sys_id || '');
+        var corr = String(body.correlation_id || '');
+        if (!src || !srcId || !corr)
+            return this._error(400, 'source_instance, source_sys_id and correlation_id are required');
+        if (src !== this.PEER_INSTANCE)
+            return this._error(403, 'Unexpected source_instance');
+        if (!this.SYS_ID_RE.test(srcId))
+            return this._error(400, 'source_sys_id is not a valid sys_id');
+
+        // 1. Peer already knows our sys_id (record originated here).
+        var gr = new GlideRecord('incident');
+        var found = false;
+        var target = String(body.target_sys_id || '');
+        if (target && this.SYS_ID_RE.test(target) && gr.get(target))
+            found = true;
+
+        // 2. Otherwise look up by the peer's source keys.
+        if (!found) {
+            gr = new GlideRecord('incident');
+            gr.addQuery('u_source_instance', src);
+            gr.addQuery('u_source_sys_id', srcId);
+            gr.setLimit(1);
+            gr.query();
+            found = gr.next();
+        }
+        if (!found)
+            gr.initialize();
+
+        // Allowlisted fields only, choice values validated.
+        var fields = body.fields || {};
+        for (var i = 0; i < this.ALLOWED_FIELDS.length; i++) {
+            var f = this.ALLOWED_FIELDS[i];
+            if (!fields.hasOwnProperty(f))
+                continue;
+            var val = String(fields[f] == null ? '' : fields[f]);
+            if (this.CHOICE_FIELDS.indexOf(f) > -1 && !this._isValidChoice(f, val)) {
+                gs.warn('[eBond] Ignored invalid choice ' + f + '=' + val + ' from ' + src);
+                continue;
+            }
+            gr.setValue(f, val);
+        }
+
+        // Correlation keys: always point at the peer's copy of this record.
+        gr.setValue('u_source_instance', src);
+        gr.setValue('u_source_sys_id', srcId);
+        if (!gr.getValue('correlation_id'))
+            gr.setValue('correlation_id', corr);
+        gr.setValue('correlation_display', 'eBond ' + src);
+
+        var localId = found ? gr.update() : gr.insert();
+        if (!localId)
+            return this._error(500, 'Could not save Incident');
+
+        gs.info('[eBond] ' + (found ? 'Updated ' : 'Created ') + gr.getValue('number') +
+            ' from ' + src + ' ' + (body.source_number || srcId));
+
+        return {
+            status: found ? 200 : 201,
+            body: {
+                action: found ? 'updated' : 'created',
+                sys_id: localId,
+                number: gr.getValue('number'),
+                correlation_id: gr.getValue('correlation_id')
+            }
+        };
+    },
+
+    _isValidChoice: function(field, value) {
+        var ch = new GlideRecord('sys_choice');
+        ch.addQuery('name', 'IN', 'incident,task'); // impact and urgency choices live on task
+        ch.addQuery('element', field);
+        ch.addQuery('value', value);
+        ch.addQuery('inactive', false);
+        ch.setLimit(1);
+        ch.query();
+        return ch.hasNext();
+    },
+
+    _error: function(status, message) {
+        gs.warn('[eBond] Rejected inbound payload: ' + message);
+        return { status: status, body: { error: message } };
+    },
+
+    type: 'IncidentIntegrationReceiver'
+};
+\`\`\`
+
+A new Incident returns **201** and an update returns **200**. Repeat posts update the same record and never create a duplicate.
+
+---
+
+## Part 2: Set Up Instance A (Source)
+
+### 8. Create the Outbound OAuth Provider
+
+Go to **All > System OAuth > Application Registry > New > Connect to a third party OAuth Provider**.
+
+| Field | Value |
+| --- | --- |
+| Name | OAuth Provider - Instance B |
+| Client ID / Client Secret | From the app created in Step 2 |
+| Default Grant type | Client Credentials |
+| Token URL | \`https://instance-b.service-now.com/oauth_token.do\` |
+| Send Credentials | As Basic Authorization Header |
+| OAuth Entity Scope | \`incident_sync_b\` |
+
+<div class="blog-image">
+  <img src="images/b21img4.png" alt="OAuth provider for Instance B, with the client ID and secret hidden" />
+</div>
+
+When you rotate the secret, update both instances together.
+
+---
+
+### 9. Create the REST Message
+
+Go to **All > System Web Services > Outbound > REST Message > New**.
+
+| Field | Value |
+| --- | --- |
+| Name | \`Incident Sync to B\` |
+| Endpoint | \`https://instance-b.service-now.com/api/<namespace>/incident_integration_api/incidents\` |
+| Authentication type | OAuth 2.0 |
+| OAuth profile | OAuth Provider - Instance B default_profile |
+| HTTP headers | \`Content-Type\` and \`Accept\`, both \`application/json\` |
+
+<div class="blog-image">
+  <img src="images/b21img5.png" alt="REST Message Incident Sync to B, before the first OAuth token is requested" />
+</div>
+
+Save it, then add an HTTP method:
+
+- **Name:** \`Send Incident\`
+- **HTTP method:** POST
+- **Authentication type:** Inherit from parent
+
+<div class="blog-image">
+  <img src="images/b21img6.png" alt="Send Incident HTTP method set to POST" />
+</div>
+
+Click **Get OAuth Token** and expect a success message. The yellow "tokens are not available" banner is normal until you do this.
+
+Both names matter. The sender uses \`Incident Sync to B\` and \`Send Incident\` literally.
+
+---
+
+### 10. Create the Sender Script Include
+
+Go to **All > System Definition > Script Includes > New** and name it \`IncidentIntegrationSender\`.
+
+<div class="blog-image">
+  <img src="images/b21img7.png" alt="IncidentIntegrationSender Script Include settings" />
+</div>
+
+\`\`\`javascript
+var IncidentIntegrationSender = Class.create();
+IncidentIntegrationSender.prototype = {
+    initialize: function() {
+        this.LOCAL_INSTANCE = gs.getProperty('instance_name');
+        this.PEER_INSTANCE = gs.getProperty('ebond.incident.peer_instance', 'instance-b');
+        this.REST_MESSAGE = 'Incident Sync to B';
+        this.HTTP_METHOD = 'Send Incident';
+        this.FIELDS = ['short_description', 'description', 'impact', 'urgency'];
+        this.MAX_RETRIES = 3;          // re-queue transient failures (HTTP 5xx, timeouts)
+        this.RETRY_DELAY_SECONDS = 60;
+    },
+
+    sendIncident: function(incidentSysId, attempt) {
+        attempt = parseInt(attempt, 10) || 0;
+        var gr = new GlideRecord('incident');
+        if (!gr.get(incidentSysId)) {
+            gs.error('[eBond] sendIncident: Incident not found ' + incidentSysId);
+            return false;
+        }
+
+        var corr = gr.getValue('correlation_id') || (this.LOCAL_INSTANCE + ':' + gr.getUniqueValue());
+        var payload = {
+            schema_version: '1',
+            source_instance: this.LOCAL_INSTANCE,
+            source_sys_id: gr.getUniqueValue(),
+            source_number: gr.getValue('number'),
+            correlation_id: corr,
+            fields: {}
+        };
+        // If the peer already holds a copy, tell it which record to update.
+        if (gr.getValue('u_source_instance') == this.PEER_INSTANCE && gr.getValue('u_source_sys_id'))
+            payload.target_sys_id = gr.getValue('u_source_sys_id');
+
+        for (var i = 0; i < this.FIELDS.length; i++)
+            payload.fields[this.FIELDS[i]] = gr.getValue(this.FIELDS[i]) || '';
+
+        try {
+            // Up to 3 quick tries in this run: transient HTTP 5xx from the platform
+            // load balancer usually clears on an immediate fresh request.
+            var resp, code, text;
+            for (var t = 0; t < 3; t++) {
+                var rm = new sn_ws.RESTMessageV2(this.REST_MESSAGE, this.HTTP_METHOD);
+                rm.setRequestBody(JSON.stringify(payload));
+                resp = rm.execute();
+                code = resp.getStatusCode();
+                text = resp.getBody();
+                if (code > 0 && code < 500)
+                    break;
+                gs.sleep(2000);
+            }
+
+            if (code != 200 && code != 201) {
+                gs.error('[eBond] ' + gr.getValue('number') + ' -> ' + this.PEER_INSTANCE +
+                    ' failed HTTP ' + code + ' (attempt ' + (attempt + 1) + ', server ' + resp.getHeader('Server') + ', txn ' + resp.getHeader('X-Transaction-ID') + ', user ' + gs.getUserName() + '): ' + (resp.getErrorMessage() || text));
+                if (code >= 500 || code <= 0)
+                    this._scheduleRetry(gr, attempt);
+                return false;
+            }
+
+            var res = (JSON.parse(text) || {}).result || {};
+            // First successful send: store the peer's sys_id so later updates hit the same record.
+            if (res.sys_id && (gr.getValue('u_source_sys_id') != res.sys_id || !gr.getValue('correlation_id'))) {
+                gr.setValue('u_source_instance', this.PEER_INSTANCE);
+                gr.setValue('u_source_sys_id', res.sys_id);
+                gr.setValue('correlation_id', corr);
+                gr.setValue('correlation_display', 'eBond ' + this.PEER_INSTANCE);
+                gr.setWorkflow(false); // write-back must not trigger another sync
+                gr.update();
+            }
+            gs.info('[eBond] ' + gr.getValue('number') + ' -> ' + this.PEER_INSTANCE + ' ' +
+                (res.action || '') + ' ' + (res.number || '') + ' (HTTP ' + code + ')');
+            return true;
+        } catch (e) {
+            gs.error('[eBond] sendIncident exception for ' + gr.getValue('number') + ' (attempt ' + (attempt + 1) + '): ' + e);
+            this._scheduleRetry(gr, attempt); // e.g. token endpoint briefly unavailable
+            return false;
+        }
+    },
+
+    _scheduleRetry: function(gr, attempt) {
+        if (attempt + 1 > this.MAX_RETRIES) {
+            gs.error('[eBond] ' + gr.getValue('number') + ' gave up after ' + (attempt + 1) + ' attempts. Resend manually.');
+            return;
+        }
+        var when = new GlideDateTime();
+        when.addSeconds(this.RETRY_DELAY_SECONDS * (attempt + 1));
+        gs.eventQueueScheduled('incident.ebond.sync', gr, gr.getUniqueValue(), String(attempt + 1), when);
+        gs.warn('[eBond] ' + gr.getValue('number') + ' retry ' + (attempt + 1) + ' scheduled for ' + when.getDisplayValue());
+    },
+
+    type: 'IncidentIntegrationSender'
+};
+\`\`\`
+
+Two details worth knowing:
+
+- **Retries:** each run makes up to 3 quick tries. If B still returns a 5xx error or does not respond, the sender schedules up to 3 more runs, after 60, 120 and 180 seconds.
+- **Write-back:** saving B's \`sys_id\` on A uses \`setWorkflow(false)\`, so it never triggers another send.
+
+---
+
+### 11. Register the Event
+
+Go to **All > System Policy > Events > Registry > New**.
+
+| Field | Value |
+| --- | --- |
+| Event name | \`incident.ebond.sync\` |
+| Table | Incident |
+| parm1 | Incident \`sys_id\` |
+| parm2 | Retry attempt |
+
+The two parameters are not fields on the form. They are the values the scripts pass, so record them in the **Description**.
+
+<div class="blog-image">
+  <img src="images/b21img8.png" alt="Event registration for incident.ebond.sync" />
+</div>
+
+---
+
+### 12. Create the Business Rule
+
+Go to **All > System Definition > Business Rules > New**.
+
+| Field | Value |
+| --- | --- |
+| Name | eBond - Queue Incident Sync |
+| Table | Incident |
+| Advanced | true |
+| When | after |
+| Order | 200 |
+| Insert / Update | true / true |
+
+<div class="blog-image">
+  <img src="images/b21img9.png" alt="Business Rule set to run after insert and update" />
+</div>
+
+On update, it queues an event only when a synced field changed, so unrelated edits create no traffic.
+
+\`\`\`javascript
+(function executeRule(current, previous /*null when async*/) {
+    // One-way sync A -> B. Instance B never writes back to A, so no loop check is needed.
+    if (current.operation() == 'update') {
+        var fields = ['short_description', 'description', 'impact', 'urgency'];
+        var changed = false;
+        for (var i = 0; i < fields.length; i++) {
+            if (current[fields[i]].changes()) {
+                changed = true;
+                break;
+            }
+        }
+        if (!changed)
+            return;
+    }
+    gs.eventQueue('incident.ebond.sync', current, current.getUniqueValue(), '0');
+})(current, previous);
+\`\`\`
+
+No loop check is needed, because B never sends back. Add one if you later move to two-way.
+
+---
+
+### 13. Create the Script Action
+
+Go to **All > System Policy > Events > Script Actions > New**.
+
+- **Name:** Process Incident Sync
+- **Event name:** \`incident.ebond.sync\`
+- **Active:** true
+
+<div class="blog-image">
+  <img src="images/b21img10.png" alt="Script Action Process Incident Sync settings" />
+</div>
+
+\`\`\`javascript
+try {
+    // parm1 = Incident sys_id, parm2 = retry attempt (0 or blank for the first send)
+    var attempt = /^\\d+$/.test(String(event.parm2)) ? parseInt(event.parm2, 10) : 0;
+    new IncidentIntegrationSender().sendIncident(event.parm1, attempt);
+} catch (e) {
+    gs.error('[eBond] Process Incident Sync failed for ' + event.parm1 + ': ' + e);
+}
+\`\`\`
+
+---
+
+## Part 3: Test and Operate
+
+### 14. Test the One-Way Flow
+
+A one-way test has two halves: the forward path must work, and the reverse path must stay silent.
+
+1. **On A, create an Incident.** Within about 10 seconds, a copy appears on B, created by \`svc_instance_a\`.
+2. **On A, change the short description and urgency.** The same copy updates, and no new record appears on B.
+3. **On A, change a field that is not synced**, such as Assignment group. Nothing is sent.
+4. **On B, edit the synced copy.** Nothing changes on A, and no \`incident.ebond.sync\` events appear on B.
+5. **On A, edit a synced field again.** A's values overwrite any local edits to synced fields on B.
+
+In A's System Log, a successful first send looks like this:
+
+\`\`\`text
+[eBond] INC0010001 -> instance-b created INC0010001 (HTTP 201)
+\`\`\`
+
+The two numbers can differ, because each instance numbers its own Incidents. Delete the test Incidents on both instances afterwards.
+
+---
+
+### 15. Optional: Lock the Synced Fields on B
+
+This stops people on B editing values that A will overwrite. Create a **UI Policy** on Incident on Instance B:
+
+- **Condition:** \`u_source_instance\` is \`instance-a\`
+- **Read only:** Short description, Description, Impact and Urgency
+
+A UI Policy only affects forms. To block list and API edits too, add a write ACL, and make sure \`svc_instance_a\` can still write to those fields.
+
+---
+
+### 16. Already Running Two-Way? Switch to One-Way
+
+Deactivate the reverse path rather than deleting it, so you can switch back later. The names below assume the reverse path mirrors this guide.
+
+1. On B, deactivate the Business Rule \`eBond - Queue Incident Sync\`.
+2. On B, deactivate the Script Action \`Process Incident Sync\`.
+3. On B, optionally deactivate the REST Message \`Incident Sync to A\` and its OAuth provider.
+4. On A, deactivate the inbound OAuth app \`Instance B Integration\`, and remove the Incident Integration API from the auth scope \`incident_sync_a\`. B can then no longer write to A.
+5. On A, any loop check for \`svc_instance_b\` in the Business Rule can stay. It is harmless.
+6. Run the tests in Step 14 again.
+
+---
+
+### Troubleshooting
+
+Start with the **System Log on A**, filtered on messages containing \`[eBond]\`. B only logs what it received.
+
+| Symptom | Likely cause |
+| --- | --- |
+| HTTP 401 from B | The token is missing or expired, or the custom API is not in \`incident_sync_b\` |
+| HTTP 403 from B | \`source_instance\` does not match B's \`ebond.incident.peer_instance\`, or an ACL blocks \`svc_instance_a\` |
+| HTTP 500 with an empty body and Server \`snow_adc\` | A temporary load balancer error. The request never reached B, and the sender retries it |
+| "Error constructing REST Message/Method" | The REST Message or method name does not match the sender |
+| Duplicates on B | The \`u_source_\` fields are missing or renamed on B |
+
+This log from my own setup shows two of these faults: a missing access token, and a REST Message that could not be found by name.
+
+<div class="blog-image">
+  <img src="images/b21img11.png" alt="System Log on Instance A showing a missing token error and a REST Message error" />
+</div>
+
+---
+
+That's it. Instance A stays the source of truth, every Incident on A has one copy on B, and nothing on B can write back.
+
+© 2026 Rohan Aditya
+`
     }
 ];
 
