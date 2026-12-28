@@ -430,7 +430,7 @@ const adminApp = {
         return div.innerHTML;
     },
 
-    THEMES: ['nowpulse', 'glidedocs', 'darkdev'],
+    THEMES: ['nowpulse', 'darkdev'],
 
     applyTheme() {
         // Same theme setting as the public site

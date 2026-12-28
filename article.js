@@ -18,7 +18,8 @@ const articleApp = {
     },
 
     applySavedTheme() {
-        const saved = localStorage.getItem('sn_blog_theme') || 'nowpulse';
+        // Anyone who had the removed GlideDocs theme saved gets the light theme
+        const saved = localStorage.getItem('sn_blog_theme') === 'darkdev' ? 'darkdev' : 'nowpulse';
         this.setTheme(saved, false);
     },
 
