@@ -79,6 +79,7 @@ const articleApp = {
 
         this.enhanceCodeBlocks();
         this.buildTableOfContents();
+        this.enhanceForMobile();
         document.title = `${this.article.title} — Rohan Aditya`;
     },
 
@@ -118,6 +119,63 @@ const articleApp = {
                 });
             });
         });
+    },
+
+    enhanceForMobile() {
+        const content = document.getElementById('renderedMarkdown');
+        if (!content) return;
+
+        // The author is already in the header, so phones can skip the repeat
+        const first = content.firstElementChild;
+        if (first && /^Author:\s*Rohan Aditya$/.test(first.textContent.trim())) {
+            first.classList.add('author-line');
+        }
+
+        // Label each cell with its column name so rows can stack on phones
+        content.querySelectorAll('table').forEach(table => {
+            const labels = Array.from(table.querySelectorAll('thead th')).map(th => th.textContent.trim());
+            table.querySelectorAll('tbody tr').forEach(row => {
+                Array.from(row.cells).forEach((cell, i) => {
+                    cell.dataset.label = labels[i] || '';
+                    const value = document.createElement('div');
+                    value.append(...cell.childNodes);
+                    cell.appendChild(value);
+                });
+            });
+        });
+
+        // Collapsible "On this page" list (the sidebar is hidden on phones)
+        const sections = content.querySelectorAll('h2');
+        if (sections.length > 1) {
+            const toc = document.createElement('details');
+            toc.className = 'mobile-toc';
+            toc.innerHTML = '<summary>On this page</summary><ul>' +
+                Array.from(sections).map(h => `<li><a href="#${h.id}">${this.escapeHtml(h.textContent)}</a></li>`).join('') +
+                '</ul>';
+            toc.addEventListener('click', e => {
+                if (e.target.tagName === 'A') toc.open = false;
+            });
+            content.before(toc);
+        }
+
+        // Tap a screenshot to read it at full size
+        content.querySelectorAll('img').forEach(img => {
+            img.addEventListener('click', () => this.openImage(img));
+        });
+    },
+
+    openImage(img) {
+        const viewer = document.createElement('dialog');
+        viewer.className = 'image-viewer';
+        viewer.innerHTML = '<button type="button" class="image-viewer-close">✕ Close</button><div class="image-viewer-scroll"><img alt=""></div>';
+        const full = viewer.querySelector('img');
+        full.src = img.src;
+        full.alt = img.alt;
+        full.addEventListener('click', () => full.classList.toggle('zoomed'));
+        viewer.querySelector('button').addEventListener('click', () => viewer.close());
+        viewer.addEventListener('close', () => viewer.remove());
+        document.body.appendChild(viewer);
+        viewer.showModal();
     },
 
     buildTableOfContents() {
